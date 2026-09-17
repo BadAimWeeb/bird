@@ -2298,6 +2298,8 @@ bgp_feed_begin(struct channel *C, int initial)
   if (!p->conn)
     return;
 
+  c->mrai_feed = 1;
+
   if (initial && p->cf->gr_mode)
     c->feed_state = BFS_LOADING;
 
@@ -2326,6 +2328,8 @@ bgp_feed_end(struct channel *C)
   /* This should not happen */
   if (!p->conn)
     return;
+
+  c->mrai_feed = 0;
 
   /* Non-demarcated feed ended, nothing to do */
   if (c->feed_state == BFS_NONE)
@@ -2667,6 +2671,8 @@ bgp_channel_start(struct channel *C)
   c->pool = p->p.pool; // XXXX
   bgp_init_bucket_table(c);
   bgp_init_prefix_table(c);
+  init_list(&c->mrai_queue);
+  c->mrai_timer = tm_new_init(c->pool, bgp_mrai_timeout, c, 0, 0);
 
   if (c->cf->import_table)
     channel_setup_in_table(C);
@@ -2840,6 +2846,9 @@ bgp_postconfig(struct proto_config *CF)
 
   int internal = (cf->local_as == cf->remote_as);
   int interior = internal || cf->confederation_member;
+
+  if (cf->mrai_time == ~0U)
+    cf->mrai_time = internal ? 5 : 30;
 
   /* EBGP direct by default, IBGP multihop by default */
   if (cf->multihop < 0)

@@ -137,6 +137,7 @@ struct bgp_config {
   unsigned connect_delay_time;		/* Minimum delay between connect attempts */
   unsigned connect_retry_time;		/* Timeout for connect attempts */
   unsigned hold_time;
+  unsigned mrai_time;			/* Minimum reachable route advertisement interval */
   unsigned min_hold_time;		/* Minimum accepted hold time */
   unsigned initial_hold_time;
   unsigned keepalive_time;
@@ -445,6 +446,9 @@ struct bgp_channel {
   HASH(struct bgp_bucket) bucket_hash;	/* Hash table of route buckets */
   struct bgp_bucket *withdraw_bucket;	/* Withdrawn routes */
   list bucket_queue;			/* Queue of buckets to send (struct bgp_bucket) */
+  list mrai_queue;			/* Delayed prefixes (struct bgp_prefix) */
+  timer *mrai_timer;			/* Wakeup timer for delayed prefixes */
+  u8 mrai_feed;			/* Current route feed bypasses MRAI */
 
   HASH(struct bgp_prefix) prefix_hash;	/* Prefixes to be sent */
   slab *prefix_slab;			/* Slab holding prefix nodes */
@@ -471,7 +475,11 @@ struct bgp_channel {
 
 struct bgp_prefix {
   node buck_node;			/* Node in per-bucket list */
+  node mrai_node;			/* Node in MRAI delay queue */
   struct bgp_prefix *next;		/* Node in prefix hash table */
+  struct bgp_bucket *bucket;		/* Current or delayed bucket */
+  btime mrai_time;			/* Next reachable advertisement time */
+  u8 mrai_bypass;			/* Route feed bypasses MRAI */
   u32 hash;
   u32 path_id;
   net_addr net[0];
@@ -481,6 +489,7 @@ struct bgp_bucket {
   node send_node;			/* Node in send queue */
   struct bgp_bucket *next;		/* Node in bucket hash table */
   list prefixes;			/* Prefixes in this bucket (struct bgp_prefix) */
+  uint mrai_pending;		/* Delayed prefixes retaining this bucket */
   u32 hash;				/* Hash over extended attributes */
   ea_list eattrs[0];			/* Per-bucket extended attributes */
 };
@@ -710,6 +719,8 @@ void bgp_withdraw_bucket(struct bgp_channel *c, struct bgp_bucket *b);
 void bgp_init_prefix_table(struct bgp_channel *c);
 void bgp_free_prefix_table(struct bgp_channel *c);
 void bgp_free_prefix(struct bgp_channel *c, struct bgp_prefix *bp);
+void bgp_mrai_timeout(timer *t);
+void bgp_mrai_sent(struct bgp_channel *c, struct bgp_prefix *px);
 
 int bgp_rte_better(struct rte *, struct rte *);
 int bgp_rte_mergable(rte *pri, rte *sec);

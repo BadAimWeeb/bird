@@ -1718,7 +1718,8 @@ bgp_get_withdraw_bucket(struct bgp_channel *c)
 void
 bgp_free_bucket(struct bgp_channel *c, struct bgp_bucket *b)
 {
-  rem_node(&b->send_node);
+  if (b->send_node.next)
+    rem_node(&b->send_node);
   HASH_REMOVE2(c->bucket_hash, RBH, c->pool, b);
   mb_free(b);
 }
@@ -1726,7 +1727,8 @@ bgp_free_bucket(struct bgp_channel *c, struct bgp_bucket *b)
 void
 bgp_defer_bucket(struct bgp_channel *c, struct bgp_bucket *b)
 {
-  rem_node(&b->send_node);
+  if (b->send_node.next)
+    rem_node(&b->send_node);
   add_tail(&c->bucket_queue, &b->send_node);
 }
 
@@ -1790,7 +1792,11 @@ bgp_get_prefix(struct bgp_channel *c, net_addr *net, u32 path_id)
 
   if (px)
   {
-    rem_node(&px->buck_node);
+    if (px->buck_node.next)
+    {
+      rem_node(&px->buck_node);
+      px->bucket = NULL;
+    }
     return px;
   }
 
@@ -1812,13 +1818,88 @@ bgp_get_prefix(struct bgp_channel *c, net_addr *net, u32 path_id)
 void
 bgp_free_prefix(struct bgp_channel *c, struct bgp_prefix *px)
 {
-  rem_node(&px->buck_node);
+  if (px->buck_node.next)
+  {
+    rem_node(&px->buck_node);
+    px->bucket = NULL;
+  }
+
+  if (px->mrai_node.next)
+    return;
+
   HASH_REMOVE2(c->prefix_hash, PXH, c->pool, px);
 
   if (c->prefix_slab)
     sl_free(px);
   else
     mb_free(px);
+}
+
+static void
+bgp_mrai_schedule(struct bgp_channel *c)
+{
+  btime when = TIME_INFINITY;
+  struct bgp_prefix *px;
+  node *next;
+
+  WALK_LIST2(px, next, c->mrai_queue, mrai_node)
+    when = MIN(when, px->mrai_time);
+
+  if (when != TIME_INFINITY)
+    tm_set(c->mrai_timer, when);
+  else
+    tm_stop(c->mrai_timer);
+}
+
+void
+bgp_mrai_timeout(timer *t)
+{
+  struct bgp_channel *c = t->data;
+  struct bgp_proto *p = (void *) c->c.proto;
+  btime now = current_time();
+  struct bgp_prefix *px;
+  node *node, *next;
+  bool send = 0;
+
+  WALK_LIST2_DELSAFE(px, node, next, c->mrai_queue, mrai_node)
+  {
+    if (px->mrai_time > now)
+      continue;
+
+    rem_node(&px->mrai_node);
+    if (px->bucket)
+    {
+      px->bucket->mrai_pending--;
+      if (!px->bucket->send_node.next)
+        add_tail(&c->bucket_queue, &px->bucket->send_node);
+      add_tail(&px->bucket->prefixes, &px->buck_node);
+      send = 1;
+    }
+    else
+      bgp_free_prefix(c, px);
+  }
+
+  if (send && p->conn && (c->c.channel_state == CS_UP))
+    bgp_schedule_packet(p->conn, c, PKT_UPDATE);
+
+  bgp_mrai_schedule(c);
+}
+
+void
+bgp_mrai_sent(struct bgp_channel *c, struct bgp_prefix *px)
+{
+  uint time = ((struct bgp_proto *) c->c.proto)->cf->mrai_time;
+
+  if (!time || px->mrai_bypass || (px->bucket == c->withdraw_bucket))
+    return;
+
+  rem_node(&px->buck_node);
+  px->bucket->mrai_pending++;
+  if (EMPTY_LIST(px->bucket->prefixes))
+    rem_node(&px->bucket->send_node);
+  px->mrai_time = current_time() + (time S) - (brandom() % ((time S / 4) + 1));
+  add_tail(&c->mrai_queue, &px->mrai_node);
+  bgp_mrai_schedule(c);
 }
 
 
@@ -2118,7 +2199,28 @@ bgp_rt_notify(struct proto *P, struct channel *C, net *n, rte *new, rte *old)
   }
 
   px = bgp_get_prefix(c, n->n.addr, c->add_path_tx ? path : 0);
-  add_tail(&buck->prefixes, &px->buck_node);
+  if (px->mrai_node.next && (px->bucket != buck))
+  {
+    px->bucket->mrai_pending--;
+    if (EMPTY_LIST(px->bucket->prefixes) && !px->bucket->mrai_pending)
+      bgp_free_bucket(c, px->bucket);
+    buck->mrai_pending++;
+  }
+  px->bucket = buck;
+  px->mrai_bypass = c->mrai_feed;
+
+  if (px->mrai_bypass && px->mrai_node.next)
+  {
+    rem_node(&px->mrai_node);
+    px->bucket->mrai_pending--;
+  }
+
+  if (px->mrai_bypass || (buck == c->withdraw_bucket) || !px->mrai_node.next)
+  {
+    if ((buck != c->withdraw_bucket) && !buck->send_node.next)
+      add_tail(&c->bucket_queue, &buck->send_node);
+    add_tail(&buck->prefixes, &px->buck_node);
+  }
 
   bgp_schedule_packet(p->conn, c, PKT_UPDATE);
 }

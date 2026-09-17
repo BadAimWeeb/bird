@@ -3675,6 +3675,13 @@ protocol bgp [<name>] {
 	a special meaning, signifying that no keepalives are used. Default: 240
 	seconds.
 
+	<tag><label id="bgp-mrai-time">mrai time <m/number/</tag>
+	Minimum interval in seconds between reachable advertisements of the same
+	prefix (and path ID when Add-Path is used). The interval is randomized as
+	specified by <rfc id="4271">. Withdrawals, initial table feeds, and route
+	refreshes are sent immediately. Zero disables this limit. Default: 30
+	seconds for EBGP and 5 seconds for IBGP.
+
 	<tag><label id="bgp-min-hold-time">min hold time <m/number/</tag>
 	Minimum value of the hold time that is accepted during session negotiation.
 	If the peer proposes a lower value, the session is rejected with error.

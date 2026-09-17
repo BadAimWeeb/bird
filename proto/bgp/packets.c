@@ -1715,7 +1715,10 @@ bgp_encode_nlri_ip4(struct bgp_write_state *s, struct bgp_bucket *buck, byte *bu
     ADVANCE(pos, size, b);
 
     if (!s->sham)
+    {
+      bgp_mrai_sent(s->channel, px);
       bgp_free_prefix(s->channel, px);
+    }
     else
       rem_node(&px->buck_node);
   }
@@ -1803,7 +1806,10 @@ bgp_encode_nlri_ip6(struct bgp_write_state *s, struct bgp_bucket *buck, byte *bu
     ADVANCE(pos, size, b);
 
     if (!s->sham)
+    {
+      bgp_mrai_sent(s->channel, px);
       bgp_free_prefix(s->channel, px);
+    }
     else
       rem_node(&px->buck_node);
   }
@@ -1894,7 +1900,10 @@ bgp_encode_nlri_vpn4(struct bgp_write_state *s, struct bgp_bucket *buck, byte *b
     ADVANCE(pos, size, b);
 
     if (!s->sham)
+    {
+      bgp_mrai_sent(s->channel, px);
       bgp_free_prefix(s->channel, px);
+    }
     else
       rem_node(&px->buck_node);
   }
@@ -1994,7 +2003,10 @@ bgp_encode_nlri_vpn6(struct bgp_write_state *s, struct bgp_bucket *buck, byte *b
     ADVANCE(pos, size, b);
 
     if (!s->sham)
+    {
+      bgp_mrai_sent(s->channel, px);
       bgp_free_prefix(s->channel, px);
+    }
     else
       rem_node(&px->buck_node);
   }
@@ -2084,7 +2096,10 @@ bgp_encode_nlri_flow4(struct bgp_write_state *s, struct bgp_bucket *buck, byte *
     ADVANCE(pos, size, flen);
 
     if (!s->sham)
+    {
+      bgp_mrai_sent(s->channel, px);
       bgp_free_prefix(s->channel, px);
+    }
     else
       rem_node(&px->buck_node);
   }
@@ -2179,7 +2194,10 @@ bgp_encode_nlri_flow6(struct bgp_write_state *s, struct bgp_bucket *buck, byte *
     ADVANCE(pos, size, flen);
 
     if (!s->sham)
+    {
+      bgp_mrai_sent(s->channel, px);
       bgp_free_prefix(s->channel, px);
+    }
     else
       rem_node(&px->buck_node);
   }
@@ -2618,7 +2636,10 @@ bgp_encode_nlri_evpn(struct bgp_write_state *s, struct bgp_bucket *buck, byte *b
     ADVANCE(pos, size, rlen);
 
     if (!s->sham)
+    {
+      bgp_mrai_sent(s->channel, px);
       bgp_free_prefix(s->channel, px);
+    }
     else
       rem_node(&px->buck_node);
 
@@ -3129,7 +3150,10 @@ again: ;
     /* Cleanup empty buckets */
     if (EMPTY_LIST(buck->prefixes))
     {
-      bgp_free_bucket(c, buck);
+      if (buck->mrai_pending)
+        rem_node(&buck->send_node);
+      else
+        bgp_free_bucket(c, buck);
       lp_restore(tmp_linpool, &tmpp);
       goto again;
     }
@@ -3138,8 +3162,10 @@ again: ;
       bgp_create_ip_reach(&s, buck, buf, end):
       bgp_create_mp_reach(&s, buck, buf, end);
 
-    if (EMPTY_LIST(buck->prefixes))
+    if (EMPTY_LIST(buck->prefixes) && !buck->mrai_pending)
       bgp_free_bucket(c, buck);
+    else if (EMPTY_LIST(buck->prefixes) && buck->send_node.next)
+      rem_node(&buck->send_node);
     else
       bgp_defer_bucket(c, buck);
 
