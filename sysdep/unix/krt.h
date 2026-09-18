@@ -24,11 +24,18 @@ struct kif_proto;
 #define EA_KRT_SOURCE	EA_CODE(PROTOCOL_KERNEL, 0)
 #define EA_KRT_METRIC	EA_CODE(PROTOCOL_KERNEL, 1)
 #define EA_KRT_SRV6_ENCAP	EA_CODE(PROTOCOL_KERNEL, 2)
+#define EA_KRT_SRV6_LOCAL	EA_CODE(PROTOCOL_KERNEL, 3)
 
 /* One-SID SEG6 H.Encaps/H.Encaps.Red route attribute */
 struct krt_srv6_encap {
   ip6_addr sid;
   u8 mode;
+};
+
+/* SEG6LOCAL End.DT4/End.DT6 route attribute */
+struct krt_srv6_local {
+  u8 action;
+  u32 table;
 };
 
 #define KRT_REF_SEEN	0x1	/* Seen in table */

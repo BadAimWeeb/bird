@@ -473,6 +473,11 @@ static struct nl_want_attrs encap_seg6_want[SEG6_IPTUNNEL_MAX + 1] = {
   [SEG6_IPTUNNEL_SRH] = { 1, 0, 0 },
 };
 
+static struct nl_want_attrs encap_seg6_local_want[SEG6_LOCAL_MAX + 1] = {
+  [SEG6_LOCAL_ACTION] = { 1, 1, sizeof(u32) },
+  [SEG6_LOCAL_TABLE]  = { 1, 1, sizeof(u32) },
+};
+
 static struct nl_want_attrs rtm_attr_want4[BIRD_RTA_MAX] = {
   [RTA_DST]	  = { 1, 1, sizeof(ip4_addr) },
   [RTA_OIF]	  = { 1, 1, sizeof(u32) },
@@ -747,6 +752,36 @@ rta_get_seg6_encap(struct rtattr *a, struct krt_srv6_encap *encap)
   encap->mode = data->mode;
   encap->sid = ip6_ntoh(*(ip6_addr *) srh->segments);
   return 1;
+}
+
+static inline void
+nl_add_attr_seg6_local(struct nlmsghdr *h, uint bufsize, const struct krt_srv6_local *local)
+{
+  ASSERT((local->action == SEG6_LOCAL_ACTION_END_DT4) ||
+	 (local->action == SEG6_LOCAL_ACTION_END_DT6));
+
+  nl_add_attr_u16(h, bufsize, RTA_ENCAP_TYPE, LWTUNNEL_ENCAP_SEG6_LOCAL);
+
+  struct rtattr *nest = nl_open_attr(h, bufsize, RTA_ENCAP);
+  nl_add_attr_u32(h, bufsize, SEG6_LOCAL_ACTION, local->action);
+  nl_add_attr_u32(h, bufsize, SEG6_LOCAL_TABLE, local->table);
+  nl_close_attr(h, nest);
+}
+
+static int
+rta_get_seg6_local(struct rtattr *a, struct krt_srv6_local *local)
+{
+  struct rtattr *enca[SEG6_LOCAL_MAX + 1];
+
+  nl_attr_len = RTA_PAYLOAD(a);
+  if (!nl_parse_attrs(RTA_DATA(a), encap_seg6_local_want, enca, sizeof(enca)) ||
+      !enca[SEG6_LOCAL_ACTION] || !enca[SEG6_LOCAL_TABLE])
+    return 0;
+
+  local->action = rta_get_u32(enca[SEG6_LOCAL_ACTION]);
+  local->table = rta_get_u32(enca[SEG6_LOCAL_TABLE]);
+  return (local->action == SEG6_LOCAL_ACTION_END_DT4) ||
+	 (local->action == SEG6_LOCAL_ACTION_END_DT6);
 }
 
 #ifdef HAVE_MPLS_KERNEL
@@ -1513,9 +1548,12 @@ nl_send_route(struct krt_proto *p, rte *e, int op)
   rta *a = e->attrs;
   ea_list *eattrs = a->eattrs;
   eattr *srv6 = ea_find(eattrs, EA_KRT_SRV6_ENCAP);
+  eattr *srv6_local = ea_find(eattrs, EA_KRT_SRV6_LOCAL);
   if (srv6)
     ASSERT(srv6->u.ptr->length == sizeof(struct krt_srv6_encap));
-  int bufsize = 128 + KRT_METRICS_MAX*8 + nh_bufsize(&(a->nh)) + (srv6 ? 64 : 0);
+  if (srv6_local)
+    ASSERT(srv6_local->u.ptr->length == sizeof(struct krt_srv6_local));
+  int bufsize = 128 + KRT_METRICS_MAX*8 + nh_bufsize(&(a->nh)) + ((srv6 || srv6_local) ? 64 : 0);
   u32 priority = 0;
 
   struct {
@@ -1642,6 +1680,8 @@ nl_send_route(struct krt_proto *p, rte *e, int op)
 	nl_add_nexthop(&r->h, rsize, nh, p->af);
   if (srv6)
     nl_add_attr_seg6_encap(&r->h, rsize, (const struct krt_srv6_encap *) srv6->u.ptr->data);
+  if (srv6_local)
+    nl_add_attr_seg6_local(&r->h, rsize, (const struct krt_srv6_local *) srv6_local->u.ptr->data);
 
 	if (nh->flags & RNF_ONLINK)
 	  r->r.rtm_flags |= RTNH_F_ONLINK;
@@ -1997,6 +2037,15 @@ nl_parse_route(struct nl_parse_state *s, struct nlmsghdr *h)
     SKIP("malformed or unsupported SEG6 encapsulation\n");
         ea_set_attr_data(&ra->eattrs, s->pool, EA_KRT_SRV6_ENCAP, 0,
              EAF_TYPE_OPAQUE, &encap, sizeof(encap));
+        break;
+      }
+    case LWTUNNEL_ENCAP_SEG6_LOCAL:
+      {
+        struct krt_srv6_local local;
+        if (!rta_get_seg6_local(a[RTA_ENCAP], &local))
+    SKIP("malformed or unsupported SEG6LOCAL encapsulation\n");
+        ea_set_attr_data(&ra->eattrs, s->pool, EA_KRT_SRV6_LOCAL, 0,
+             EAF_TYPE_OPAQUE, &local, sizeof(local));
         break;
       }
 	  default:
@@ -2861,6 +2910,10 @@ krt_sys_get_attr(const eattr *a, byte *buf, int buflen UNUSED)
 
   case EA_KRT_SRV6_ENCAP:
     bsprintf(buf, "srv6_encap");
+    return GA_NAME;
+
+  case EA_KRT_SRV6_LOCAL:
+    bsprintf(buf, "srv6_local");
     return GA_NAME;
 
   case EA_KRT_LOCK:
