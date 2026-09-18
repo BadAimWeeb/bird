@@ -718,7 +718,7 @@ nl_add_attr_seg6_encap(struct nlmsghdr *h, uint bufsize, const struct krt_srv6_e
     },
   };
 
-  ASSERT((encap->mode == SEG6_IPTUN_MODE_ENCAP) ||
+  ASSERT((encap->mode == KRT_SRV6_ENCAP_MODE_ENCAP) ||
 	 (encap->mode == SEG6_IPTUN_MODE_ENCAP_RED));
 
   put_ip6(&data.sid, encap->sid);

@@ -26,6 +26,8 @@ struct kif_proto;
 #define EA_KRT_SRV6_ENCAP	EA_CODE(PROTOCOL_KERNEL, 2)
 #define EA_KRT_SRV6_LOCAL	EA_CODE(PROTOCOL_KERNEL, 3)
 
+#define KRT_SRV6_ENCAP_MODE_ENCAP	1
+
 /* One-SID SEG6 H.Encaps/H.Encaps.Red route attribute */
 struct krt_srv6_encap {
   ip6_addr sid;
