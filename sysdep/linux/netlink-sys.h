@@ -15,9 +15,9 @@
 #include <linux/rtnetlink.h>
 #include <linux/if_bridge.h>
 
-#ifdef HAVE_MPLS_KERNEL
 #include <linux/lwtunnel.h>
-#endif
+#include <linux/seg6_iptunnel.h>
+#include <linux/seg6_local.h>
 
 #ifndef MSG_TRUNC			/* Hack: Several versions of glibc miss this one :( */
 #define MSG_TRUNC 0x20

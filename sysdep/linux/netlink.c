@@ -469,6 +469,10 @@ static struct nl_want_attrs encap_mpls_want[BIRD_RTA_MAX] = {
 };
 #endif
 
+static struct nl_want_attrs encap_seg6_want[SEG6_IPTUNNEL_MAX + 1] = {
+  [SEG6_IPTUNNEL_SRH] = { 1, 0, 0 },
+};
+
 static struct nl_want_attrs rtm_attr_want4[BIRD_RTA_MAX] = {
   [RTA_DST]	  = { 1, 1, sizeof(ip4_addr) },
   [RTA_OIF]	  = { 1, 1, sizeof(u32) },
@@ -692,6 +696,57 @@ nl_add_attr_ipa(struct nlmsghdr *h, uint bufsize, int code, ip_addr ipa)
     nl_add_attr_ip4(h, bufsize, code, ipa_to_ip4(ipa));
   else
     nl_add_attr_ip6(h, bufsize, code, ipa_to_ip6(ipa));
+}
+
+static inline void
+nl_add_attr_seg6_encap(struct nlmsghdr *h, uint bufsize, const struct krt_srv6_encap *encap)
+{
+  struct {
+    struct seg6_iptunnel_encap encap;
+    struct ipv6_sr_hdr srh;
+    ip6_addr sid;
+  } data = {
+    .encap.mode = encap->mode,
+    .srh = {
+      .hdrlen = 2,
+      .type = 4,
+    },
+  };
+
+  ASSERT((encap->mode == SEG6_IPTUN_MODE_ENCAP) ||
+	 (encap->mode == SEG6_IPTUN_MODE_ENCAP_RED));
+
+  put_ip6(&data.sid, encap->sid);
+  nl_add_attr_u16(h, bufsize, RTA_ENCAP_TYPE, LWTUNNEL_ENCAP_SEG6);
+
+  struct rtattr *nest = nl_open_attr(h, bufsize, RTA_ENCAP);
+  nl_add_attr(h, bufsize, SEG6_IPTUNNEL_SRH, &data, sizeof(data));
+  nl_close_attr(h, nest);
+}
+
+static int
+rta_get_seg6_encap(struct rtattr *a, struct krt_srv6_encap *encap)
+{
+  struct rtattr *enca[SEG6_IPTUNNEL_MAX + 1];
+  struct seg6_iptunnel_encap *data;
+  struct ipv6_sr_hdr *srh;
+
+  nl_attr_len = RTA_PAYLOAD(a);
+  if (!nl_parse_attrs(RTA_DATA(a), encap_seg6_want, enca, sizeof(enca)) || !enca[SEG6_IPTUNNEL_SRH])
+    return 0;
+
+  if (RTA_PAYLOAD(enca[SEG6_IPTUNNEL_SRH]) != sizeof(*data) + sizeof(*srh) + sizeof(ip6_addr))
+    return 0;
+
+  data = RTA_DATA(enca[SEG6_IPTUNNEL_SRH]);
+  srh = data->srh;
+    if (((data->mode != SEG6_IPTUN_MODE_ENCAP) && (data->mode != SEG6_IPTUN_MODE_ENCAP_RED)) ||
+      (srh->hdrlen != 2) || (srh->type != 4) || srh->segments_left || srh->first_segment || srh->flags || srh->tag)
+    return 0;
+
+  encap->mode = data->mode;
+  encap->sid = ip6_ntoh(*(ip6_addr *) srh->segments);
+  return 1;
 }
 
 #ifdef HAVE_MPLS_KERNEL
@@ -1457,7 +1512,10 @@ nl_send_route(struct krt_proto *p, rte *e, int op)
   net *net = e->net;
   rta *a = e->attrs;
   ea_list *eattrs = a->eattrs;
-  int bufsize = 128 + KRT_METRICS_MAX*8 + nh_bufsize(&(a->nh));
+  eattr *srv6 = ea_find(eattrs, EA_KRT_SRV6_ENCAP);
+  if (srv6)
+    ASSERT(srv6->u.ptr->length == sizeof(struct krt_srv6_encap));
+  int bufsize = 128 + KRT_METRICS_MAX*8 + nh_bufsize(&(a->nh)) + (srv6 ? 64 : 0);
   u32 priority = 0;
 
   struct {
@@ -1582,6 +1640,8 @@ nl_send_route(struct krt_proto *p, rte *e, int op)
       {
 	nl_add_attr_u32(&r->h, rsize, RTA_OIF, nh->iface->index);
 	nl_add_nexthop(&r->h, rsize, nh, p->af);
+  if (srv6)
+    nl_add_attr_seg6_encap(&r->h, rsize, (const struct krt_srv6_encap *) srv6->u.ptr->data);
 
 	if (nh->flags & RNF_ONLINK)
 	  r->r.rtm_flags |= RTNH_F_ONLINK;
@@ -1930,6 +1990,15 @@ nl_parse_route(struct nl_parse_state *s, struct nlmsghdr *h)
 	      ra->nh.labels = rta_get_mpls(enca[RTA_DST], ra->nh.label);
 	      break;
 	    }
+    case LWTUNNEL_ENCAP_SEG6:
+      {
+        struct krt_srv6_encap encap;
+        if (!rta_get_seg6_encap(a[RTA_ENCAP], &encap))
+    SKIP("malformed or unsupported SEG6 encapsulation\n");
+        ea_set_attr_data(&ra->eattrs, s->pool, EA_KRT_SRV6_ENCAP, 0,
+             EAF_TYPE_OPAQUE, &encap, sizeof(encap));
+        break;
+      }
 	  default:
 	    SKIP("unknown encapsulation method %d\n", rta_get_u16(a[RTA_ENCAP_TYPE]));
 	    break;
@@ -2788,6 +2857,10 @@ krt_sys_get_attr(const eattr *a, byte *buf, int buflen UNUSED)
 
   case EA_KRT_SCOPE:
     bsprintf(buf, "scope");
+    return GA_NAME;
+
+  case EA_KRT_SRV6_ENCAP:
+    bsprintf(buf, "srv6_encap");
     return GA_NAME;
 
   case EA_KRT_LOCK:
