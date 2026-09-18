@@ -710,6 +710,20 @@ int bgp_encode_attrs(struct bgp_write_state *s, ea_list *attrs, byte *buf, byte 
 ea_list * bgp_decode_attrs(struct bgp_parse_state *s, byte *data, uint len);
 void bgp_finish_attrs(struct bgp_parse_state *s, rta *a);
 
+struct bgp_srv6_l3_service {
+  ip6_addr sid;
+  u16 behavior;
+  u8 flags;
+  u8 locator_block_len;
+  u8 locator_node_len;
+  u8 function_len;
+  u8 argument_len;
+  u8 transposition_len;
+  u8 transposition_offset;
+};
+
+int bgp_prefix_sid_get_l3(const eattr *a, struct bgp_srv6_l3_service *service);
+
 void bgp_init_bucket_table(struct bgp_channel *c);
 void bgp_free_bucket_table(struct bgp_channel *c);
 void bgp_free_bucket(struct bgp_channel *c, struct bgp_bucket *b);

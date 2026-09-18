@@ -1135,9 +1135,9 @@ bgp_prefix_sid_valid(const byte *pos, uint len)
 	    if (sstlen != 6)
 	      return 0;
 
-	    uint total = ssub[0] + ssub[1] + ssub[2] + ssub[3];
-	    uint trans = ssub[4] + ssub[5];
-	    if ((total > 128) || (total <= trans) ||
+      uint total = ssub[0] + ssub[1] + ssub[2] + ssub[3];
+      uint trans = ssub[4] + ssub[5];
+      if ((total > 128) || (total <= trans) ||
 		(!ssub[4] && ssub[5]))
 	      return 0;
 	  }
@@ -1163,6 +1163,75 @@ bgp_decode_prefix_sid(struct bgp_parse_state *s, uint code UNUSED, uint flags, b
     WITHDRAW("Malformed Prefix-SID attribute");
 
   bgp_set_attr_data(to, s->pool, BA_PREFIX_SID, flags, data, len);
+}
+
+int
+bgp_prefix_sid_get_l3(const eattr *a, struct bgp_srv6_l3_service *service)
+{
+  if (!a || (a->id != EA_CODE(PROTOCOL_BGP, BA_PREFIX_SID)) ||
+      !bgp_prefix_sid_valid(a->u.ptr->data, a->u.ptr->length))
+    return 0;
+
+  const byte *pos = a->u.ptr->data;
+  uint len = a->u.ptr->length;
+  while (len)
+  {
+    uint type = pos[0];
+    uint tlen = get_u16(pos + 1);
+    ADVANCE(pos, len, 3);
+
+    if (type != 5)
+    {
+      ADVANCE(pos, len, tlen);
+      continue;
+    }
+
+    const byte *sub = pos + 1;
+    uint slen = tlen - 1;
+    while (slen)
+    {
+      uint stype = sub[0];
+      uint stlen = get_u16(sub + 1);
+      ADVANCE(sub, slen, 3);
+
+      if (stype == 1)
+      {
+	*service = (struct bgp_srv6_l3_service) {
+	  .sid = get_ip6(sub + 1),
+	  .flags = sub[17],
+	  .behavior = get_u16(sub + 18),
+	};
+
+	const byte *ssub = sub + 21;
+	uint sslen = stlen - 21;
+	while (sslen)
+	{
+	  uint sstype = ssub[0];
+	  uint sstlen = get_u16(ssub + 1);
+	  ADVANCE(ssub, sslen, 3);
+	  if (sstype == 1)
+	  {
+	    service->locator_block_len = ssub[0];
+	    service->locator_node_len = ssub[1];
+	    service->function_len = ssub[2];
+	    service->argument_len = ssub[3];
+	    service->transposition_len = ssub[4];
+	    service->transposition_offset = ssub[5];
+	    break;
+	  }
+	  ADVANCE(ssub, sslen, sstlen);
+	}
+
+	return 1;
+      }
+
+      ADVANCE(sub, slen, stlen);
+    }
+
+    return 0;
+  }
+
+  return 0;
 }
 
 
