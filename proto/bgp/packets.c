@@ -1180,6 +1180,24 @@ bgp_apply_mpls_labels(struct bgp_parse_state *s, rta *a, u32 *labels, uint lnum)
 }
 
 static void
+bgp_validate_prefix_sid(struct bgp_parse_state *s UNUSED, rta *a, int vpn)
+{
+  if (!a)
+    return;
+
+  eattr *attr = bgp_find_attr(a->eattrs, BA_PREFIX_SID);
+  struct bgp_srv6_l3_service service;
+  if (!attr || !bgp_prefix_sid_get_l3(attr, &service))
+    return;
+
+  if (vpn ? ((service.transposition_len > 20) ||
+             (service.transposition_len > service.function_len) ||
+             (service.transposition_offset + service.transposition_len > service.function_len)) :
+      (service.transposition_len || service.transposition_offset))
+    WITHDRAW("Invalid Prefix-SID Service TLV");
+}
+
+static void
 bgp_apply_flow_validation(struct bgp_parse_state *s, const net_addr *n, rta *a)
 {
   struct bgp_channel *c = s->channel;
@@ -1769,6 +1787,8 @@ bgp_decode_nlri_ip4(struct bgp_parse_state *s, byte *pos, uint len, rta *a)
 
     // XXXX validate prefix
 
+    bgp_validate_prefix_sid(s, a, 0);
+
     bgp_rte_update(s, (net_addr *) &net, path_id, a);
   }
 }
@@ -1859,6 +1879,8 @@ bgp_decode_nlri_ip6(struct bgp_parse_state *s, byte *pos, uint len, rta *a)
     net_normalize_ip6(&net);
 
     // XXXX validate prefix
+
+    bgp_validate_prefix_sid(s, a, 0);
 
     bgp_rte_update(s, (net_addr *) &net, path_id, a);
   }
@@ -1962,6 +1984,8 @@ bgp_decode_nlri_vpn4(struct bgp_parse_state *s, byte *pos, uint len, rta *a)
 
     // XXXX validate prefix
 
+    bgp_validate_prefix_sid(s, a, 1);
+
     bgp_rte_update(s, (net_addr *) &net, path_id, a);
   }
 }
@@ -2064,6 +2088,8 @@ bgp_decode_nlri_vpn6(struct bgp_parse_state *s, byte *pos, uint len, rta *a)
     net_normalize_vpn6(&net);
 
     // XXXX validate prefix
+
+    bgp_validate_prefix_sid(s, a, 1);
 
     bgp_rte_update(s, (net_addr *) &net, path_id, a);
   }
