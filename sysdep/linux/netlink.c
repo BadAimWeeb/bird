@@ -749,7 +749,8 @@ rta_get_seg6_encap(struct rtattr *a, struct krt_srv6_encap *encap)
       (srh->hdrlen != 2) || (srh->type != 4) || srh->segments_left || srh->first_segment || srh->flags || srh->tag)
     return 0;
 
-  encap->mode = data->mode;
+  encap->mode = (data->mode == SEG6_IPTUN_MODE_ENCAP) ?
+    KRT_SRV6_ENCAP_MODE_ENCAP : SEG6_IPTUN_MODE_ENCAP_RED;
   encap->sid = ip6_ntoh(*(ip6_addr *) srh->segments);
   return 1;
 }
@@ -1549,6 +1550,8 @@ nl_send_route(struct krt_proto *p, rte *e, int op)
   ea_list *eattrs = a->eattrs;
   eattr *srv6 = ea_find(eattrs, EA_KRT_SRV6_ENCAP);
   eattr *srv6_local = ea_find(eattrs, EA_KRT_SRV6_LOCAL);
+  if (srv6 && srv6_local)
+    return -1;
   if (srv6)
     ASSERT(srv6->u.ptr->length == sizeof(struct krt_srv6_encap));
   if (srv6_local)
@@ -1672,6 +1675,8 @@ nl_send_route(struct krt_proto *p, rte *e, int op)
     case RTD_UNICAST:
       r->r.rtm_type = RTN_UNICAST;
       struct nexthop *nh = &(a->nh);
+      if ((srv6 || srv6_local) && nh->next)
+        return -1;
       if (nh->next)
 	nl_add_multipath(&r->h, rsize, nh, p->af, eattrs);
       else
