@@ -723,6 +723,7 @@ struct bgp_srv6_l3_service {
 };
 
 int bgp_prefix_sid_get_l3(const eattr *a, struct bgp_srv6_l3_service *service);
+void bgp_prefix_sid_transpose(ip6_addr *sid, u32 label, u8 offset, u8 len);
 
 void bgp_init_bucket_table(struct bgp_channel *c);
 void bgp_free_bucket_table(struct bgp_channel *c);

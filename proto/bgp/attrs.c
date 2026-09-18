@@ -1234,6 +1234,19 @@ bgp_prefix_sid_get_l3(const eattr *a, struct bgp_srv6_l3_service *service)
   return 0;
 }
 
+void
+bgp_prefix_sid_transpose(ip6_addr *sid, u32 label, u8 offset, u8 len)
+{
+  for (uint i = 0; i < len; i++)
+  {
+    uint bit = offset + i;
+    u32 mask = (u32) 1 << (19 - i);
+    u32 *word = &sid->addr[bit / 32];
+    u32 sid_mask = (u32) 1 << (31 - (bit % 32));
+    *word = (label & mask) ? (*word | sid_mask) : (*word & ~sid_mask);
+  }
+}
+
 
 /*
  *	Attribute table

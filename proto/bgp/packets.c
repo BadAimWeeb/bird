@@ -1209,14 +1209,8 @@ bgp_apply_prefix_sid(struct bgp_parse_state *s, rta *a, int vpn, u16 behavior)
       WITHDRAW("Missing VPN label for Prefix-SID transposition");
 
     u32 label = ((u32 *) s->mpls_labels->data)[0];
-    for (uint i = 0; i < service.transposition_len; i++)
-    {
-      uint bit = service.transposition_offset + i;
-      u32 mask = (u32) 1 << (19 - i);
-      u32 *word = &encap.sid.addr[bit / 32];
-      u32 sid_mask = (u32) 1 << (31 - (bit % 32));
-      *word = (label & mask) ? (*word | sid_mask) : (*word & ~sid_mask);
-    }
+    bgp_prefix_sid_transpose(&encap.sid, label, service.transposition_offset,
+			     service.transposition_len);
   }
 
   ea_set_attr_data(&a->eattrs, s->pool, EA_KRT_SRV6_ENCAP, 0,
