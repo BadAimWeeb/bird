@@ -1074,6 +1074,97 @@ bgp_decode_unknown(struct bgp_parse_state *s, uint code, uint flags, byte *data,
   ea_set_attr_data(to, s->pool, EA_CODE(PROTOCOL_BGP, code), flags, EAF_TYPE_OPAQUE, data, len);
 }
 
+static int
+bgp_prefix_sid_valid(const byte *pos, uint len)
+{
+  int l3_seen = 0;
+
+  while (len)
+  {
+    if (len < 3)
+      return 0;
+
+    uint type = pos[0];
+    uint tlen = get_u16(pos + 1);
+    ADVANCE(pos, len, 3);
+    if (tlen > len)
+      return 0;
+
+    if ((type != 5) || l3_seen++)
+    {
+      ADVANCE(pos, len, tlen);
+      continue;
+    }
+
+    if (tlen < 1)
+      return 0;
+
+    const byte *sub = pos + 1;
+    uint slen = tlen - 1;
+    while (slen)
+    {
+      if (slen < 3)
+	return 0;
+
+      uint stype = sub[0];
+      uint stlen = get_u16(sub + 1);
+      ADVANCE(sub, slen, 3);
+      if (stlen > slen)
+	return 0;
+
+      if (stype == 1)
+      {
+	if (stlen < 21)
+	  return 0;
+
+	const byte *ssub = sub + 21;
+	uint sslen = stlen - 21;
+	while (sslen)
+	{
+	  if (sslen < 3)
+	    return 0;
+
+	  uint sstype = ssub[0];
+	  uint sstlen = get_u16(ssub + 1);
+	  ADVANCE(ssub, sslen, 3);
+	  if (sstlen > sslen)
+	    return 0;
+
+	  if (sstype == 1)
+	  {
+	    if (sstlen != 6)
+	      return 0;
+
+	    uint total = ssub[0] + ssub[1] + ssub[2] + ssub[3];
+	    uint trans = ssub[4] + ssub[5];
+	    if ((total > 128) || (total <= trans) ||
+		(!ssub[4] && ssub[5]))
+	      return 0;
+	  }
+
+	  ADVANCE(ssub, sslen, sstlen);
+	}
+  ADVANCE(sub, slen, stlen);
+      }
+      else
+	ADVANCE(sub, slen, stlen);
+    }
+
+    ADVANCE(pos, len, tlen);
+  }
+
+  return 1;
+}
+
+static void
+bgp_decode_prefix_sid(struct bgp_parse_state *s, uint code UNUSED, uint flags, byte *data, uint len, ea_list **to)
+{
+  if (!bgp_prefix_sid_valid(data, len))
+    WITHDRAW("Malformed Prefix-SID attribute");
+
+  bgp_set_attr_data(to, s->pool, BA_PREFIX_SID, flags, data, len);
+}
+
 
 /*
  *	Attribute table
@@ -1231,7 +1322,7 @@ static const struct bgp_attr_desc bgp_attr_table[] = {
     .type = EAF_TYPE_OPAQUE,
     .flags = BAF_OPTIONAL | BAF_TRANSITIVE,
     .encode = bgp_encode_raw,
-    .decode = bgp_decode_unknown,
+    .decode = bgp_decode_prefix_sid,
   },
   [BA_MPLS_LABEL_STACK] = {
     .name = "mpls_label_stack",
