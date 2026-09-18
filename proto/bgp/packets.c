@@ -1180,7 +1180,7 @@ bgp_apply_mpls_labels(struct bgp_parse_state *s, rta *a, u32 *labels, uint lnum)
 }
 
 static void
-bgp_validate_prefix_sid(struct bgp_parse_state *s UNUSED, rta *a, int vpn)
+bgp_validate_prefix_sid(struct bgp_parse_state *s UNUSED, rta *a, int vpn, u16 behavior)
 {
   if (!a)
     return;
@@ -1190,10 +1190,11 @@ bgp_validate_prefix_sid(struct bgp_parse_state *s UNUSED, rta *a, int vpn)
   if (!attr || !bgp_prefix_sid_get_l3(attr, &service))
     return;
 
-  if (vpn ? ((service.transposition_len > 20) ||
-             (service.transposition_len > service.function_len) ||
-             (service.transposition_offset + service.transposition_len > service.function_len)) :
-      (service.transposition_len || service.transposition_offset))
+  if ((service.behavior != behavior) ||
+      (vpn ? ((service.transposition_len > 20) ||
+              (service.transposition_len > service.function_len) ||
+              (service.transposition_offset + service.transposition_len > service.function_len)) :
+       (service.transposition_len || service.transposition_offset)))
     WITHDRAW("Invalid Prefix-SID Service TLV");
 }
 
@@ -1787,7 +1788,7 @@ bgp_decode_nlri_ip4(struct bgp_parse_state *s, byte *pos, uint len, rta *a)
 
     // XXXX validate prefix
 
-    bgp_validate_prefix_sid(s, a, 0);
+    bgp_validate_prefix_sid(s, a, 0, BGP_SRV6_BEHAVIOR_END_DT4);
 
     bgp_rte_update(s, (net_addr *) &net, path_id, a);
   }
@@ -1880,7 +1881,7 @@ bgp_decode_nlri_ip6(struct bgp_parse_state *s, byte *pos, uint len, rta *a)
 
     // XXXX validate prefix
 
-    bgp_validate_prefix_sid(s, a, 0);
+    bgp_validate_prefix_sid(s, a, 0, BGP_SRV6_BEHAVIOR_END_DT6);
 
     bgp_rte_update(s, (net_addr *) &net, path_id, a);
   }
@@ -1984,7 +1985,7 @@ bgp_decode_nlri_vpn4(struct bgp_parse_state *s, byte *pos, uint len, rta *a)
 
     // XXXX validate prefix
 
-    bgp_validate_prefix_sid(s, a, 1);
+    bgp_validate_prefix_sid(s, a, 1, BGP_SRV6_BEHAVIOR_END_DT4);
 
     bgp_rte_update(s, (net_addr *) &net, path_id, a);
   }
@@ -2089,7 +2090,7 @@ bgp_decode_nlri_vpn6(struct bgp_parse_state *s, byte *pos, uint len, rta *a)
 
     // XXXX validate prefix
 
-    bgp_validate_prefix_sid(s, a, 1);
+    bgp_validate_prefix_sid(s, a, 1, BGP_SRV6_BEHAVIOR_END_DT6);
 
     bgp_rte_update(s, (net_addr *) &net, path_id, a);
   }
